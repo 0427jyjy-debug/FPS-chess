@@ -1,0 +1,1728 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grand Wooden Chess: Tactical FPS</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Lora:ital,wght@0,400;0,700;1,400&display=swap');
+        
+        body {
+            font-family: 'Lora', serif;
+            user-select: none;
+            overflow: hidden;
+        }
+        .classic-header {
+            font-family: 'Cinzel', serif;
+        }
+        /* 조준점(크로스헤어) - 클래식 놋쇠 링 스타일 */
+        #crosshair {
+            width: 32px;
+            height: 32px;
+            pointer-events: none;
+            transition: all 0.1s ease;
+            border: 2px solid rgba(217, 119, 6, 0.8); /* Amber-600 */
+            border-radius: 50%;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: #d97706;
+            box-shadow: 0 0 4px #d97706;
+        }
+        #crosshair::before {
+            top: 13px; left: 0; width: 28px; height: 2px;
+        }
+        #crosshair::after {
+            top: 0; left: 13px; width: 2px; height: 28px;
+        }
+        /* 피격 시 화면 핏빛 글리치 */
+        .blood-flash {
+            animation: hit-flash 0.25s ease-out;
+        }
+        @keyframes hit-flash {
+            0% { opacity: 0; }
+            50% { opacity: 0.8; }
+            100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body class="bg-[#120601] text-amber-50 w-screen h-screen flex flex-col">
+
+    <!-- 상단 플로팅 대시보드 -->
+    <div class="absolute top-4 left-4 z-10 bg-orange-950/90 border border-amber-600/30 px-5 py-3 rounded-xl backdrop-blur-md shadow-2xl flex items-center gap-6 text-sm classic-header">
+        <div class="flex items-center gap-2">
+            <span class="text-xl">🪵</span>
+            <span class="font-bold text-amber-200 tracking-wider">WOODEN CHESS FPS</span>
+        </div>
+        <div class="h-4 w-[1px] bg-amber-800/40"></div>
+        <div>
+            <span class="text-amber-400/70">상태:</span> 
+            <span id="game-phase-badge" class="font-bold text-amber-200">CHESS TACTICS</span>
+        </div>
+        <div class="h-4 w-[1px] bg-amber-800/40"></div>
+        <div>
+            <span class="text-amber-400/70">백색 아군:</span> 
+            <span id="player-pieces-count" class="font-bold text-amber-300">16</span>
+        </div>
+        <div>
+            <span class="text-red-400/70">흑색 적군:</span> 
+            <span id="enemy-pieces-count" class="font-bold text-red-300">16</span>
+        </div>
+        <button id="reset-game-btn" class="ml-4 px-3 py-1 bg-amber-800/60 hover:bg-amber-700/80 active:bg-amber-900 transition rounded-lg text-xs border border-amber-600/40 text-amber-100 font-bold">
+            판 초기화
+        </button>
+    </div>
+
+    <!-- 메인 3D 및 2D 뷰포트 영역 -->
+    <div class="relative w-full h-full flex items-center justify-center bg-[#1c0d02] overflow-hidden">
+        
+        <!-- Three.js 캔버스 컨테이너 -->
+        <div id="canvas-container" class="absolute inset-0 w-full h-full cursor-pointer"></div>
+
+        <!-- FPS 전용 아레나 헤드업 디스플레이 (HUD) -->
+        <div id="fps-hud" class="absolute inset-0 pointer-events-none flex flex-col justify-between p-6 opacity-0 transition-opacity duration-300">
+            <!-- 상단 바 -->
+            <div class="flex justify-between items-center mt-16">
+                <div class="flex items-center gap-4 bg-amber-950/90 border border-amber-600/30 px-5 py-2.5 rounded-lg shadow-xl">
+                    <span class="text-amber-400 text-xl">🏹</span>
+                    <div>
+                        <div class="text-[10px] text-amber-300/60 uppercase tracking-widest font-bold classic-header">무장</div>
+                        <div id="weapon-name" class="font-bold classic-header text-amber-100 text-sm">WOODEN CROSSBOW</div>
+                    </div>
+                </div>
+                <div class="text-center bg-amber-950/90 border border-amber-600/30 px-6 py-2 rounded-lg shadow-xl">
+                    <div class="text-[10px] text-amber-300/60 uppercase tracking-widest font-bold classic-header">현재 격돌 기물</div>
+                    <div id="combat-title" class="text-xs font-bold text-amber-100">PAWN vs PAWN</div>
+                </div>
+            </div>
+
+            <!-- 정중앙 놋쇠 크로스헤어 -->
+            <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" id="crosshair"></div>
+
+            <!-- 하단 정보 바 -->
+            <div class="flex justify-between items-end w-full">
+                <!-- 아군 체력 -->
+                <div class="w-64 bg-amber-950/90 p-4 rounded-lg border border-amber-600/30 shadow-xl">
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-bold text-amber-300 classic-header">내 체력</span>
+                        <span id="player-hp-text" class="text-xs font-bold text-amber-200">100 / 100</span>
+                    </div>
+                    <div class="w-full bg-amber-950 h-3 rounded-full overflow-hidden border border-amber-800/40">
+                        <div id="player-hp-bar" class="bg-gradient-to-r from-amber-600 to-amber-400 h-full transition-all duration-100" style="width: 100%;"></div>
+                    </div>
+                </div>
+
+                <!-- 적 체력 -->
+                <div class="w-64 bg-amber-950/90 p-4 rounded-lg border border-red-800/30 shadow-xl">
+                    <div class="flex justify-between items-center mb-1">
+                        <span id="enemy-piece-label" class="text-xs font-bold text-red-400 classic-header">적 기물 체력</span>
+                        <span id="enemy-hp-text" class="text-xs font-bold text-red-300">100 / 100</span>
+                    </div>
+                    <div class="w-full bg-amber-950 h-3 rounded-full overflow-hidden border border-red-950">
+                        <div id="enemy-hp-bar" class="bg-gradient-to-r from-red-700 to-red-400 h-full transition-all duration-100" style="width: 100%;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 게임 상태 전환 모달 팝업 (첫 시작 화면) -->
+        <div id="overlay-msg" class="absolute inset-0 flex flex-col items-center justify-center bg-amber-950/80 backdrop-blur-sm z-20 transition-all duration-300">
+            <div class="max-w-md p-8 bg-orange-950 border-2 border-amber-600/50 rounded-xl text-center space-y-6 shadow-2xl">
+                <div class="text-4xl">🪵⚔️♟️</div>
+                <h2 id="overlay-title" class="text-2xl font-bold classic-header text-amber-100 tracking-wider">WOODEN CHESS: FPS DUEL</h2>
+                <p id="overlay-text" class="text-sm text-amber-100/70 leading-relaxed">
+                    본인의 나무 말을 클릭하고, 이동 가능한 빛나는 타일을 선택해 보세요. 적의 자리를 침범하면 실시간 3D 중세 아레나 결투가 펼쳐집니다!
+                </p>
+                <div class="flex justify-center pt-2">
+                    <button id="start-btn" class="px-8 py-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 active:translate-y-0.5 transition rounded-lg font-bold text-amber-50 tracking-widest classic-header shadow-lg border border-amber-500/30">
+                        시작하기
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 아레나 도중 마우스 이탈 시 클릭 안내 레이어 -->
+        <div id="click-to-focus" class="absolute inset-0 bg-black/60 hidden flex-col items-center justify-center z-10 pointer-events-auto">
+            <div class="text-center space-y-2">
+                <p class="text-xl font-bold text-amber-300 classic-header animate-pulse">화면을 클릭하여 조준하십시오!</p>
+                <p class="text-xs text-amber-100/60">마우스 고정 및 전장 조작이 재개됩니다.</p>
+            </div>
+        </div>
+
+        <!-- 피격 시 전면 스크린 붉은 피격 오버레이 -->
+        <div id="screen-glitch" class="absolute inset-0 pointer-events-none z-30 opacity-0 bg-red-700/20 transition-all duration-75"></div>
+    </div>
+
+    <script>
+        // --- Web Audio API 기반 오가닉 중세 효과음 신디사이저 ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            const now = audioCtx.currentTime;
+            
+            if (type === 'shoot') {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(350, now);
+                osc.frequency.exponentialRampToValueAtTime(80, now + 0.12);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.12);
+            } else if (type === 'cannon') {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, now);
+                osc.frequency.exponentialRampToValueAtTime(10, now + 0.4);
+                gain.gain.setValueAtTime(0.6, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.5);
+            } else if (type === 'hit') {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(180, now);
+                osc.frequency.exponentialRampToValueAtTime(40, now + 0.15);
+                gain.gain.setValueAtTime(0.4, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.15);
+            } else if (type === 'select') {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(261.63, now); // C4
+                osc.frequency.setValueAtTime(329.63, now + 0.05); // E4
+                gain.gain.setValueAtTime(0.15, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.15);
+            } else if (type === 'transition') {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(80, now);
+                osc.frequency.exponentialRampToValueAtTime(800, now + 0.6);
+                gain.gain.setValueAtTime(0.35, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 0.6);
+            }
+        }
+
+        // --- 절차적 나뭇결 텍스처 오프스크린 생성기 ---
+        function generateWoodTexture(isDark = false) {
+            const size = 256;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            const colLight = isDark ? '#3d2314' : '#b27a51';
+            const colDark = isDark ? '#1a0d05' : '#7c4d29';
+
+            ctx.fillStyle = colLight;
+            ctx.fillRect(0, 0, size, size);
+
+            ctx.strokeStyle = colDark;
+            ctx.lineWidth = 1.5;
+            for (let i = 0; i < 40; i++) {
+                const y = (i * 8) + (Math.sin(i) * 5);
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                for (let x = 0; x <= size; x += 20) {
+                    const waveY = y + Math.sin(x * 0.05 + i) * 6;
+                    ctx.lineTo(x, waveY);
+                }
+                ctx.stroke();
+            }
+
+            for (let i = 0; i < 2000; i++) {
+                const x = Math.random() * size;
+                const y = Math.random() * size;
+                const alpha = Math.random() * 0.12;
+                ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+                ctx.fillRect(x, y, 2, 2);
+            }
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const lightWoodTex = generateWoodTexture(false);
+        const darkWoodTex = generateWoodTexture(true);
+
+        // --- Three.js 글로벌 상태 변수 ---
+        let scene, camera, renderer, container;
+        let pieces = [];
+        let tiles = [];
+        let currentPhase = 'CHESS';
+        let selectedPiece = null;
+        let validMoveSquares = [];
+        let activeDuelInfo = null;
+
+        let playerHP = 100;
+        let enemyHP = 100;
+
+        // 1인칭 조작 및 물리 관성 변수 (플레이어 이속 대폭 상향: speedCap 25 -> 50)
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let canJump = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+        let fpsControlsLocked = false;
+
+        let pitchObject = new THREE.Object3D();
+        let yawObject = new THREE.Object3D();
+        let mouseSensitivity = 0.0022;
+
+        // 아레나 씬 컴포넌트 구조
+        let chessBoardGroup;
+        let fpsArenaGroup;
+        let activeWeaponType = 'pawn';
+        let playerArrows = [];
+        let enemyProjectiles = [];
+        let woodSplinters = [];
+        let fpsBotMesh = null;
+
+        // 3D 내 기물 무기 모델링 관리 변수
+        let firstPersonWeaponGroup = null;
+        let weaponRecoil = 0;
+
+        // 적 AI 무작위 불규칙 무빙 및 격발 변수들 (lastBotShootTime 선언 누락 수정)
+        let botVelocity = new THREE.Vector3();
+        let botStateTimer = 0;
+        let botCurrentState = 'PATROL'; // 'PATROL', 'DASH', 'EVADE'
+        let lastBotShootTime = 0; // 글로벌 스코프에 사격 제어용 타이머 변수를 복구 및 추가했습니다!
+
+        // 충돌체 정밀 검증을 위한 컬렉션 배열
+        let collisionObstacles = [];
+
+        const BOARD_SIZE = 8;
+        const TILE_WIDTH = 4;
+        const BOARD_OFFSET = (BOARD_SIZE * TILE_WIDTH) / 2 - TILE_WIDTH / 2;
+
+        const boardLayout = [
+            ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'],
+            ['pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn'],
+            Array(8).fill(null),
+            Array(8).fill(null),
+            Array(8).fill(null),
+            Array(8).fill(null),
+            ['pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn', 'pawn'],
+            ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook']
+        ];
+
+        // --- 중세풍 조각품 기물 생성 엔진 ---
+        function createWoodPieceMesh(type) {
+            const group = new THREE.Group();
+            
+            const baseGeo = new THREE.CylinderGeometry(0.75, 0.9, 0.35, 12);
+            const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.2, metalness: 0.8 }); 
+            const baseMesh = new THREE.Mesh(baseGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+            baseMesh.castShadow = true;
+            group.add(baseMesh);
+
+            const ringGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.1, 12);
+            const ring = new THREE.Mesh(ringGeo, brassMat);
+            ring.position.y = 0.2;
+            group.add(ring);
+
+            if (type === 'pawn') {
+                const bodyGeo = new THREE.ConeGeometry(0.5, 1.2, 10);
+                const headGeo = new THREE.SphereGeometry(0.42, 10, 10);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const head = new THREE.Mesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                body.position.y = 0.7;
+                head.position.y = 1.4;
+                group.add(body, head);
+            } 
+            else if (type === 'rook') {
+                const bodyGeo = new THREE.CylinderGeometry(0.65, 0.75, 1.3, 10);
+                const topGeo = new THREE.BoxGeometry(1.0, 0.35, 1.0);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const top = new THREE.Mesh(topGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                body.position.y = 0.8;
+                top.position.y = 1.6;
+                group.add(body, top);
+            } 
+            else if (type === 'knight') {
+                const bodyGeo = new THREE.CylinderGeometry(0.55, 0.7, 1.0, 10);
+                const headGeo = new THREE.BoxGeometry(0.6, 0.7, 1.1);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const head = new THREE.Mesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                body.position.y = 0.6;
+                head.position.y = 1.3;
+                head.position.z = 0.15;
+                head.rotation.x = 0.25;
+                group.add(body, head);
+            } 
+            else if (type === 'bishop') {
+                const bodyGeo = new THREE.CylinderGeometry(0.45, 0.7, 1.3, 10);
+                const headGeo = new THREE.SphereGeometry(0.48, 10, 10);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const head = new THREE.Mesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                body.position.y = 0.8;
+                head.position.y = 1.5;
+                head.scale.y = 1.3;
+                group.add(body, head);
+            } 
+            else if (type === 'queen') {
+                const bodyGeo = new THREE.CylinderGeometry(0.45, 0.75, 1.8, 12);
+                const crownGeo = new THREE.CylinderGeometry(0.9, 0.55, 0.45, 8);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const crown = new THREE.Mesh(crownGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                body.position.y = 1.0;
+                crown.position.y = 2.0;
+                group.add(body, crown);
+            } 
+            else if (type === 'king') {
+                const bodyGeo = new THREE.CylinderGeometry(0.5, 0.75, 2.0, 12);
+                const crownGeo = new THREE.CylinderGeometry(0.85, 0.65, 0.55, 8);
+                const crossGeo = new THREE.BoxGeometry(0.2, 0.6, 0.2);
+                const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const crown = new THREE.Mesh(crownGeo, new THREE.MeshStandardMaterial({ roughness: 0.3 }));
+                const cross = new THREE.Mesh(crossGeo, brassMat);
+                body.position.y = 1.1;
+                crown.position.y = 2.2;
+                cross.position.y = 2.7;
+                group.add(body, crown, cross);
+            }
+            return group;
+        }
+
+        function init() {
+            container = document.getElementById('canvas-container');
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0e0602);
+            scene.fog = new THREE.FogExp2(0x0e0602, 0.008); 
+
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+            yawObject.add(pitchObject);
+            pitchObject.add(camera);
+            scene.add(yawObject);
+
+            const ambient = new THREE.AmbientLight(0xfff3e3, 0.95); 
+            scene.add(ambient);
+
+            const hemiLight = new THREE.HemisphereLight(0xfff5ea, 0x3d2010, 0.65);
+            scene.add(hemiLight);
+
+            const warmthPoint = new THREE.PointLight(0xff9800, 3.2, 200); 
+            warmthPoint.position.set(0, 35, 0);
+            scene.add(warmthPoint);
+
+            const direct = new THREE.DirectionalLight(0xfffaf4, 1.5); 
+            direct.position.set(30, 60, 20);
+            direct.castShadow = true;
+            direct.shadow.mapSize.width = 1024;
+            direct.shadow.mapSize.height = 1024;
+            scene.add(direct);
+
+            chessBoardGroup = new THREE.Group();
+            fpsArenaGroup = new THREE.Group();
+            scene.add(chessBoardGroup);
+            scene.add(fpsArenaGroup);
+
+            // 3D 맵 빌딩
+            buildChessboard();
+            buildMedievalFPSArena();
+
+            // 초기 카메라 타깃 셋팅
+            alignChessTacticsCamera();
+
+            // 전면 브라우저 상호작용 바인딩
+            window.addEventListener('resize', onWindowResize);
+            container.addEventListener('click', onCanvasClick);
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('pointerlockchange', onPointerLockChange);
+
+            // 모달 및 버튼 바인딩
+            document.getElementById('start-btn').addEventListener('click', requestInitialLockIn);
+            document.getElementById('reset-game-btn').addEventListener('click', () => {
+                playSound('select');
+                resetMatchState();
+            });
+
+            updateStatBadges();
+        }
+
+        // --- 아름다운 목공 몰딩 테이블 체스 보드 구축 ---
+        function buildChessboard() {
+            const tileGeometry = new THREE.BoxGeometry(TILE_WIDTH, 0.6, TILE_WIDTH);
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const isLight = (r + c) % 2 === 0;
+                    const tileMat = new THREE.MeshStandardMaterial({
+                        map: isLight ? lightWoodTex : darkWoodTex,
+                        roughness: 0.35,
+                        metalness: 0.1
+                    });
+
+                    const tileMesh = new THREE.Mesh(tileGeometry, tileMat);
+                    const x = c * TILE_WIDTH - BOARD_OFFSET;
+                    const z = r * TILE_WIDTH - BOARD_OFFSET;
+
+                    tileMesh.position.set(x, 0, z);
+                    tileMesh.receiveShadow = true;
+                    tileMesh.userData = { row: r, col: c, originalTex: isLight ? lightWoodTex : darkWoodTex };
+
+                    chessBoardGroup.add(tileMesh);
+                    tiles.push(tileMesh);
+
+                    const type = boardLayout[r][c];
+                    if (type) {
+                        const isPlayer = r >= 6;
+                        const pMat = new THREE.MeshStandardMaterial({
+                            map: isPlayer ? lightWoodTex : darkWoodTex,
+                            roughness: 0.2,
+                            metalness: 0.2,
+                        });
+
+                        const pMesh = createWoodPieceMesh(type);
+                        pMesh.traverse(child => {
+                            if (child.isMesh && child.material.roughness !== 0.2) { 
+                                child.material = pMat;
+                                child.castShadow = true;
+                            }
+                        });
+
+                        pMesh.position.set(x, 0.3, z);
+                        pMesh.userData = {
+                            row: r,
+                            col: c,
+                            type: type,
+                            isPlayer: isPlayer,
+                            hasMoved: false
+                        };
+
+                        chessBoardGroup.add(pMesh);
+                        pieces.push(pMesh);
+                    }
+                }
+            }
+
+            // 고풍스러운 놋쇠 몰딩 테두리 탁자
+            const borderGeo = new THREE.BoxGeometry(TILE_WIDTH * BOARD_SIZE + 2.0, 0.8, TILE_WIDTH * BOARD_SIZE + 2.0);
+            const borderMat = new THREE.MeshStandardMaterial({
+                color: 0x221108,
+                roughness: 0.4,
+                metalness: 0.4
+            });
+            const boardBorder = new THREE.Mesh(borderGeo, borderMat);
+            boardBorder.position.y = -0.15;
+            boardBorder.receiveShadow = true;
+            chessBoardGroup.add(boardBorder);
+        }
+
+        // --- 스팀 'FPS Chess'와 유사한 아레나 (거대 필기구 및 고서적 테이블 전장) 구축 ---
+        function buildMedievalFPSArena() {
+            fpsArenaGroup.visible = false;
+            collisionObstacles = [];
+
+            // 광활한 오크 나무 원목 테이블 상판
+            const floorGeo = new THREE.PlaneGeometry(180, 180, 10, 10);
+            const floorMat = new THREE.MeshStandardMaterial({
+                map: lightWoodTex,
+                roughness: 0.6,
+                metalness: 0.1
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            fpsArenaGroup.add(floor);
+
+            // ==========================================
+            // ★ 거인 방 환경 빌딩 (Giant Room Surroundings) ★
+            // ==========================================
+            const roomFloorY = -50;
+
+            // 1. 방 바닥 (원목 마루)
+            const roomFloorGeo = new THREE.PlaneGeometry(800, 800);
+            const roomFloorMat = new THREE.MeshStandardMaterial({ map: darkWoodTex, roughness: 0.9 });
+            const roomFloor = new THREE.Mesh(roomFloorGeo, roomFloorMat);
+            roomFloor.rotation.x = -Math.PI / 2;
+            roomFloor.position.y = roomFloorY;
+            fpsArenaGroup.add(roomFloor);
+
+            // 2. 체스 테이블 다리 (웅장한 4개의 기둥)
+            const legGeo = new THREE.CylinderGeometry(4, 5, -roomFloorY, 12);
+            const legMat = new THREE.MeshStandardMaterial({ color: 0x1f0e05, map: darkWoodTex });
+            const legPositions = [
+                [-85, -85], [85, -85], [-85, 85], [85, 85]
+            ];
+            legPositions.forEach(pos => {
+                const leg = new THREE.Mesh(legGeo, legMat);
+                leg.position.set(pos[0], roomFloorY / 2, pos[1]);
+                leg.castShadow = true;
+                fpsArenaGroup.add(leg);
+            });
+
+            // 3. 거대 벽난로 (Giant Fireplace)
+            const fireplaceGroup = new THREE.Group();
+            const brickMat = new THREE.MeshStandardMaterial({ color: 0x3d352e, roughness: 0.95 });
+            
+            // 메인 프레임
+            const fpLeft = new THREE.Mesh(new THREE.BoxGeometry(15, 60, 20), brickMat);
+            fpLeft.position.set(-25, 30, 0);
+            fireplaceGroup.add(fpLeft);
+
+            const fpRight = new THREE.Mesh(new THREE.BoxGeometry(15, 60, 20), brickMat);
+            fpRight.position.set(25, 30, 0);
+            fireplaceGroup.add(fpRight);
+
+            const fpTop = new THREE.Mesh(new THREE.BoxGeometry(65, 15, 22), brickMat);
+            fpTop.position.set(0, 67.5, 0);
+            fireplaceGroup.add(fpTop);
+
+            // 활활 타오르는 장작 더미
+            const coalGeo = new THREE.BoxGeometry(32, 4, 10);
+            const coalMat = new THREE.MeshStandardMaterial({
+                color: 0xff3d00,
+                emissive: 0xff3d00,
+                emissiveIntensity: 1.5,
+                roughness: 0.9
+            });
+            const coal = new THREE.Mesh(coalGeo, coalMat);
+            coal.position.set(0, 2, 2);
+            fireplaceGroup.add(coal);
+
+            // 벽난로용 따뜻한 주황빛 광원
+            const fpLight = new THREE.PointLight(0xff5722, 5.0, 180);
+            fpLight.position.set(0, 10, 10);
+            fireplaceGroup.add(fpLight);
+
+            fireplaceGroup.position.set(0, roomFloorY, -180);
+            fpsArenaGroup.add(fireplaceGroup);
+
+            // 4. 거대 의자 (Giant Chair)
+            const chairGroup = new THREE.Group();
+            const chairMat = new THREE.MeshStandardMaterial({ map: darkWoodTex, roughness: 0.7 });
+            
+            // 시판 (방석)
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(35, 4, 35), chairMat);
+            seat.position.y = 20;
+            chairGroup.add(seat);
+
+            // 의자 등받이
+            const back = new THREE.Mesh(new THREE.BoxGeometry(35, 40, 4), chairMat);
+            back.position.set(0, 40, -15.5);
+            chairGroup.add(back);
+
+            // 의자 다리들
+            const chairLegGeo = new THREE.CylinderGeometry(1.5, 1.5, 20);
+            const clPositions = [[-16, -16], [16, -16], [-16, 16], [16, 16]];
+            clPositions.forEach(pos => {
+                const cl = new THREE.Mesh(chairLegGeo, chairMat);
+                cl.position.set(pos[0], 10, pos[1]);
+                chairGroup.add(cl);
+            });
+
+            chairGroup.position.set(130, roomFloorY, 10);
+            chairGroup.rotation.y = -0.5;
+            fpsArenaGroup.add(chairGroup);
+
+            // 5. 거대 책장 (Giant Bookshelf)
+            const shelfGroup = new THREE.Group();
+            const shelfMat = new THREE.MeshStandardMaterial({ color: 0x1d0f08, map: darkWoodTex });
+            
+            // 외형 프레임
+            const shBack = new THREE.Mesh(new THREE.BoxGeometry(100, 140, 5), shelfMat);
+            shBack.position.set(0, 70, -10);
+            shelfGroup.add(shBack);
+
+            const shLeft = new THREE.Mesh(new THREE.BoxGeometry(5, 140, 25), shelfMat);
+            shLeft.position.set(-50, 70, 0);
+            shelfGroup.add(shLeft);
+
+            const shRight = new THREE.Mesh(new THREE.BoxGeometry(5, 140, 25), shelfMat);
+            shRight.position.set(50, 70, 0);
+            shelfGroup.add(shRight);
+
+            // 선반 칸막이들
+            for (let h = 25; h <= 125; h += 30) {
+                const board = new THREE.Mesh(new THREE.BoxGeometry(95, 3, 23), shelfMat);
+                board.position.set(0, h, 0);
+                shelfGroup.add(board);
+            }
+
+            shelfGroup.position.set(-180, roomFloorY, -50);
+            shelfGroup.rotation.y = Math.PI / 2;
+            fpsArenaGroup.add(shelfGroup);
+
+            // 6. 거대 격자 창문 (Giant Window & Moon Light)
+            const windowGroup = new THREE.Group();
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 });
+            const glassMat = new THREE.MeshBasicMaterial({ color: 0x64b5f6, transparent: true, opacity: 0.4 });
+
+            const frameOuter = new THREE.Mesh(new THREE.BoxGeometry(120, 80, 5), frameMat);
+            windowGroup.add(frameOuter);
+
+            const pane = new THREE.Mesh(new THREE.BoxGeometry(116, 76, 1), glassMat);
+            pane.position.z = -1;
+            windowGroup.add(pane);
+
+            windowGroup.position.set(0, 100, -280);
+            fpsArenaGroup.add(windowGroup);
+
+            // --- 테마 오브젝트 1: 거대 고서적(Books) 엄폐물 쌓기 ---
+            function createGiantBook(w, h, d, color, posX, posZ, rotY) {
+                const bookGroup = new THREE.Group();
+
+                const coverMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.5, metalness: 0.1 });
+                const coverGeo = new THREE.BoxGeometry(w, h, d);
+                const cover = new THREE.Mesh(coverGeo, coverMat);
+                cover.castShadow = true;
+                cover.receiveShadow = true;
+                bookGroup.add(cover);
+
+                const paperMat = new THREE.MeshStandardMaterial({ color: 0xf5f2eb, roughness: 0.9 });
+                const paperGeo = new THREE.BoxGeometry(w - 0.2, h - 0.1, d - 0.4);
+                const paper = new THREE.Mesh(paperGeo, paperMat);
+                paper.position.set(0.1, 0, 0.1);
+                bookGroup.add(paper);
+
+                bookGroup.position.set(posX, h / 2 + 0.05, posZ);
+                bookGroup.rotation.y = rotY;
+                fpsArenaGroup.add(bookGroup);
+                
+                // 충돌체 리스트 등록
+                collisionObstacles.push(cover);
+            }
+
+            createGiantBook(14, 3.5, 10, 0x991b1b, -25, -20, 0.25); 
+            createGiantBook(12, 3.0, 9, 0x1e3a8a, -23, -22, -0.1);  
+            
+            createGiantBook(15, 4.0, 11, 0x065f46, 25, 25, -0.4);  
+            createGiantBook(13, 3.2, 10, 0x7c2d12, 28, 20, 0.5);   
+
+            createGiantBook(16, 3.8, 12, 0x581c87, -30, 30, 0.1);  
+            createGiantBook(15, 3.5, 11, 0x111827, 35, -30, -0.3); 
+
+            // --- 테마 오브젝트 2: 거대한 연필 (Giant Pencil) 필기구 배치 ---
+            function createGiantPencil(posX, posZ, rotY, rotZ) {
+                const pencilGroup = new THREE.Group();
+
+                const bodyGeo = new THREE.CylinderGeometry(1.2, 1.2, 14, 6);
+                const bodyMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4 }); 
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.rotation.x = Math.PI / 2;
+                body.castShadow = true;
+                pencilGroup.add(body);
+
+                const coneGeo = new THREE.ConeGeometry(1.2, 3, 6);
+                const coneMat = new THREE.MeshStandardMaterial({ color: 0xdfc299, roughness: 0.6 }); 
+                const cone = new THREE.Mesh(coneGeo, coneMat);
+                cone.position.z = 8.5; 
+                cone.rotation.x = Math.PI / 2;
+                pencilGroup.add(cone);
+
+                const tipGeo = new THREE.ConeGeometry(0.35, 1.0, 6);
+                const tipMat = new THREE.MeshBasicMaterial({ color: 0x111827 }); 
+                const tip = new THREE.Mesh(tipGeo, tipMat);
+                tip.position.z = 9.5;
+                tip.rotation.x = Math.PI / 2;
+                pencilGroup.add(tip);
+
+                pencilGroup.position.set(posX, 1.2, posZ);
+                pencilGroup.rotation.y = rotY;
+                pencilGroup.rotation.z = rotZ;
+                fpsArenaGroup.add(pencilGroup);
+
+                collisionObstacles.push(body);
+            }
+
+            createGiantPencil(-10, 15, 0.8, 0.05);
+            createGiantPencil(15, -15, -0.6, -0.02);
+            createGiantPencil(5, 40, 2.1, 0);
+
+            // --- 테마 오브젝트 3: 전장 곳곳에 나뒹구는 쓰러진 거대 체스 기물 장해물 ---
+            function createGiantLyingPiece(type, colorHex, posX, posZ, rotX, rotY) {
+                const pMesh = createWoodPieceMesh(type);
+                const pMat = new THREE.MeshStandardMaterial({
+                    map: colorHex === 0xffffff ? lightWoodTex : darkWoodTex,
+                    roughness: 0.3,
+                    metalness: 0.2
+                });
+                let primaryPiecePart = null;
+                pMesh.traverse(child => {
+                    if (child.isMesh) {
+                        child.material = pMat;
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                        primaryPiecePart = child;
+                    }
+                });
+                pMesh.scale.set(6, 6, 6); 
+                pMesh.position.set(posX, 0.5, posZ);
+                pMesh.rotation.set(rotX, rotY, 0);
+                fpsArenaGroup.add(pMesh);
+
+                if (primaryPiecePart) {
+                    collisionObstacles.push(primaryPiecePart);
+                }
+            }
+
+            createGiantLyingPiece('pawn', 0xffffff, -45, 5, Math.PI / 2, 0.4); 
+            createGiantLyingPiece('knight', 0x000000, 42, -5, 0, -0.8);        
+            createGiantLyingPiece('rook', 0x000000, 5, -45, Math.PI / 2, -1.2); 
+            createGiantLyingPiece('bishop', 0xffffff, -5, -30, 0, 0.5);         
+
+            // 테이블 모서리 펜스 장벽 (이 장벽들 또한 투사체가 관통하지 못하도록 충돌체 등록)
+            const borderMat = new THREE.MeshStandardMaterial({ color: 0x1f1105, roughness: 0.7 });
+            const borderLen = 180;
+
+            const bWall = new THREE.Mesh(new THREE.BoxGeometry(borderLen, 12, 4), borderMat);
+            bWall.position.set(0, 6, -90);
+            fpsArenaGroup.add(bWall);
+            collisionObstacles.push(bWall);
+
+            const fWall = new THREE.Mesh(new THREE.BoxGeometry(borderLen, 12, 4), borderMat);
+            fWall.position.set(0, 6, 90);
+            fpsArenaGroup.add(fWall);
+            collisionObstacles.push(fWall);
+
+            const lWall = new THREE.Mesh(new THREE.BoxGeometry(4, 12, borderLen), borderMat);
+            lWall.position.set(-90, 6, 0);
+            fpsArenaGroup.add(lWall);
+            collisionObstacles.push(lWall);
+
+            const rWall = new THREE.Mesh(new THREE.BoxGeometry(4, 12, borderLen), borderMat);
+            rWall.position.set(90, 6, 0);
+            fpsArenaGroup.add(rWall);
+            collisionObstacles.push(rWall);
+        }
+
+        // 전략 체스용 탑뷰 정렬 카메라셋팅
+        function alignChessTacticsCamera() {
+            try {
+                if (document.pointerLockElement === container) {
+                    document.exitPointerLock();
+                }
+            } catch (err) {}
+
+            yawObject.position.set(0, 0, 0);
+            yawObject.rotation.set(0, 0, 0);
+            pitchObject.rotation.set(0, 0, 0);
+
+            camera.position.set(0, 26, 25);
+            camera.lookAt(0, 0, 0);
+        }
+
+        // --- 원클릭 다이렉트 락인 ---
+        function requestInitialLockIn() {
+            playSound('select');
+            document.getElementById('overlay-msg').style.display = 'none';
+            
+            try {
+                container.requestPointerLock();
+            } catch (e) {
+                console.warn("포인터 락 취득이 차단되었습니다.");
+            }
+        }
+
+        function onPointerLockChange() {
+            const focusOverlay = document.getElementById('click-to-focus');
+            if (document.pointerLockElement === container) {
+                fpsControlsLocked = true;
+                focusOverlay.style.display = 'none';
+            } else {
+                fpsControlsLocked = false;
+                if (currentPhase === 'FPS') {
+                    focusOverlay.style.display = 'flex';
+                }
+            }
+        }
+
+        // 마우스 클릭 시 자동 시야 고정 및 격발 연계
+        function onCanvasClick(event) {
+            if (currentPhase === 'FPS') {
+                if (!fpsControlsLocked) {
+                    try { container.requestPointerLock(); } catch(e){}
+                } else {
+                    performPlayerArrowShot();
+                }
+                return;
+            }
+
+            const rect = renderer.domElement.getBoundingClientRect();
+            const mouse = new THREE.Vector2(
+                ((event.clientX - rect.left) / rect.width) * 2 - 1,
+                -((event.clientY - rect.top) / rect.height) * 2 + 1
+            );
+
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(mouse, camera);
+
+            const hits = raycaster.intersectObjects(chessBoardGroup.children, true);
+            if (hits.length > 0) {
+                let hitObj = hits[0].object;
+                while (hitObj.parent && hitObj.parent !== chessBoardGroup) {
+                    hitObj = hitObj.parent;
+                }
+
+                const clickedPieceIdx = pieces.indexOf(hitObj);
+                if (clickedPieceIdx !== -1) {
+                    const p = pieces[clickedPieceIdx];
+                    if (p.userData.isPlayer) {
+                        applySelectPiece(p);
+                    } else {
+                        const targetR = p.userData.row;
+                        const targetC = p.userData.col;
+                        if (verifyMoveValid(targetR, targetC)) {
+                            commitTacticalMove(selectedPiece, targetR, targetC);
+                        } else {
+                            clearChessTacticsSelection();
+                        }
+                    }
+                    return;
+                }
+
+                const tileIdx = tiles.indexOf(hitObj);
+                if (tileIdx !== -1) {
+                    const t = tiles[tileIdx];
+                    const targetR = t.userData.row;
+                    const targetC = t.userData.col;
+
+                    if (verifyMoveValid(targetR, targetC)) {
+                        commitTacticalMove(selectedPiece, targetR, targetC);
+                    } else {
+                        clearChessTacticsSelection();
+                    }
+                }
+            } else {
+                clearChessTacticsSelection();
+            }
+        }
+
+        function applySelectPiece(piece) {
+            playSound('select');
+            clearChessTacticsSelection();
+            selectedPiece = piece;
+
+            piece.traverse(child => {
+                if (child.isMesh) {
+                    child.material.emissive = new THREE.Color(0xd97706); 
+                    child.material.emissiveIntensity = 0.5;
+                }
+            });
+
+            collectValidMoves(piece);
+
+            validMoveSquares.forEach(sq => {
+                const tile = findTargetTile(sq.row, sq.col);
+                if (tile) {
+                    tile.material.color.setHex(0xf59e0b); 
+                }
+            });
+        }
+
+        function clearChessTacticsSelection() {
+            if (selectedPiece) {
+                selectedPiece.traverse(child => {
+                    if (child.isMesh) {
+                        child.material.emissive = new THREE.Color(0x000000);
+                        child.material.emissiveIntensity = 0;
+                    }
+                });
+                selectedPiece = null;
+            }
+
+            tiles.forEach(tile => {
+                tile.material.color.setHex(0xffffff); 
+            });
+
+            validMoveSquares = [];
+        }
+
+        function findTargetTile(row, col) {
+            return tiles.find(t => t.userData.row === row && t.userData.col === col);
+        }
+
+        function findPieceOnGrid(row, col) {
+            return pieces.find(p => p.userData.row === row && p.userData.col === col);
+        }
+
+        function verifyMoveValid(row, col) {
+            return validMoveSquares.some(sq => sq.row === row && sq.col === col);
+        }
+
+        function collectValidMoves(piece) {
+            const { row, col, type, isPlayer } = piece.userData;
+            const stepDir = isPlayer ? -1 : 1;
+
+            if (type === 'pawn') {
+                if (isPosInBoard(row + stepDir, col) && !findPieceOnGrid(row + stepDir, col)) {
+                    validMoveSquares.push({ row: row + stepDir, col: col });
+                    const spawnRow = isPlayer ? 6 : 1;
+                    if (row === spawnRow && !findPieceOnGrid(row + stepDir * 2, col)) {
+                        validMoveSquares.push({ row: row + stepDir * 2, col: col });
+                    }
+                }
+                [-1, 1].forEach(offset => {
+                    const targetC = col + offset;
+                    if (isPosInBoard(row + stepDir, targetC)) {
+                        const targetPiece = findPieceOnGrid(row + stepDir, targetC);
+                        if (targetPiece && targetPiece.userData.isPlayer !== isPlayer) {
+                            validMoveSquares.push({ row: row + stepDir, col: targetC });
+                        }
+                    }
+                });
+            } else if (type === 'rook' || type === 'queen') {
+                const rays = [[1,0], [-1,0], [0,1], [0,-1]];
+                rays.forEach(r => {
+                    let nextR = row, nextC = col;
+                    while (true) {
+                        nextR += r[0]; nextC += r[1];
+                        if (!isPosInBoard(nextR, nextC)) break;
+                        const p = findPieceOnGrid(nextR, nextC);
+                        if (!p) {
+                            validMoveSquares.push({ row: nextR, col: nextC });
+                        } else {
+                            if (p.userData.isPlayer !== isPlayer) {
+                                validMoveSquares.push({ row: nextR, col: nextC });
+                            }
+                            break;
+                        }
+                    }
+                });
+            } else if (type === 'knight') {
+                const jumps = [
+                    [-2,-1], [-2,1], [-1,-2], [-1,2],
+                    [1,-2], [1,2], [2,-1], [2,1]
+                ];
+                jumps.forEach(j => {
+                    const r = row + j[0], c = col + j[1];
+                    if (isPosInBoard(r, c)) {
+                        const p = findPieceOnGrid(r, c);
+                        if (!p || p.userData.isPlayer !== isPlayer) {
+                            validMoveSquares.push({ row: r, col: c });
+                        }
+                    }
+                });
+            } else {
+                for (let x = -1; x <= 1; x++) {
+                    for (let z = -1; z <= 1; z++) {
+                        if (x === 0 && z === 0) continue;
+                        const r = row + x, c = col + z;
+                        if (isPosInBoard(r, c)) {
+                            const p = findPieceOnGrid(r, c);
+                            if (!p || p.userData.isPlayer !== isPlayer) {
+                                validMoveSquares.push({ row: r, col: c });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function isPosInBoard(row, col) {
+            return row >= 0 && row < 8 && col >= 0 && col < 8;
+        }
+
+        function commitTacticalMove(attacker, targetRow, targetCol) {
+            const defender = findPieceOnGrid(targetRow, targetCol);
+
+            if (defender) {
+                activeDuelInfo = { attacker, defender, targetRow, targetCol };
+                triggerMedievalFPSArena();
+            } else {
+                teleportPieceObject(attacker, targetRow, targetCol);
+                clearChessTacticsSelection();
+                
+                setTimeout(handleAIOpponentTurn, 700);
+            }
+        }
+
+        function teleportPieceObject(piece, targetRow, targetCol) {
+            piece.userData.row = targetRow;
+            piece.userData.col = targetCol;
+            piece.userData.hasMoved = true;
+
+            const targetX = targetCol * TILE_WIDTH - BOARD_OFFSET;
+            const targetZ = targetRow * TILE_WIDTH - BOARD_OFFSET;
+            piece.position.set(targetX, 0.3, targetZ);
+        }
+
+        function handleAIOpponentTurn() {
+            const aiForces = pieces.filter(p => !p.userData.isPlayer);
+            if (aiForces.length === 0) return;
+
+            let warBattles = [];
+            let peacefulMoves = [];
+
+            aiForces.forEach(p => {
+                validMoveSquares = [];
+                collectValidMoves(p);
+                
+                validMoveSquares.forEach(mv => {
+                    const enemyTarget = findPieceOnGrid(mv.row, mv.col);
+                    if (enemyTarget && enemyTarget.userData.isPlayer) {
+                        warBattles.push({ attacker: p, targetRow: mv.row, targetCol: mv.col, defender: enemyTarget });
+                    } else {
+                        peacefulMoves.push({ attacker: p, targetRow: mv.row, targetCol: mv.col });
+                    }
+                });
+            });
+
+            validMoveSquares = [];
+
+            if (warBattles.length > 0) {
+                const choice = warBattles[Math.floor(Math.random() * warBattles.length)];
+                activeDuelInfo = {
+                    attacker: choice.attacker,
+                    defender: choice.defender,
+                    targetRow: choice.targetRow,
+                    targetCol: choice.targetCol
+                };
+                triggerMedievalFPSArena();
+            } else if (peacefulMoves.length > 0) {
+                const choice = peacefulMoves[Math.floor(Math.random() * peacefulMoves.length)];
+                teleportPieceObject(choice.attacker, choice.targetRow, choice.targetCol);
+            }
+        }
+
+        // --- 1인칭 전용 3D 무기 모델 생성기 (내 총기 시각화 구현) ---
+        function rebuildFirstPersonWeapon(weaponType) {
+            if (firstPersonWeaponGroup) {
+                camera.remove(firstPersonWeaponGroup);
+            }
+
+            firstPersonWeaponGroup = new THREE.Group();
+
+            const woodMat = new THREE.MeshStandardMaterial({ map: lightWoodTex, roughness: 0.4 });
+            const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.1, metalness: 0.8 });
+
+            if (weaponType === 'bishop') {
+                // 화염 지팡이
+                const shaftGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.2);
+                const shaft = new THREE.Mesh(shaftGeo, woodMat);
+                shaft.rotation.x = Math.PI / 2.3;
+                firstPersonWeaponGroup.add(shaft);
+
+                const crystalGeo = new THREE.SphereGeometry(0.18, 8, 8);
+                const crystalMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+                const crystal = new THREE.Mesh(crystalGeo, crystalMat);
+                crystal.position.set(0, 0.25, -1.0);
+                firstPersonWeaponGroup.add(crystal);
+            } 
+            else if (weaponType === 'rook' || weaponType === 'queen' || weaponType === 'king') {
+                // 중형 포 (Heavy Cannon)
+                const barrelGeo = new THREE.CylinderGeometry(0.14, 0.18, 1.6, 12);
+                const barrel = new THREE.Mesh(barrelGeo, brassMat);
+                barrel.rotation.x = Math.PI / 2;
+                barrel.position.set(0, 0, -0.6);
+                firstPersonWeaponGroup.add(barrel);
+
+                const ringGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.15, 12);
+                const ring = new THREE.Mesh(ringGeo, woodMat);
+                ring.rotation.x = Math.PI / 2;
+                ring.position.set(0, 0, -0.1);
+                firstPersonWeaponGroup.add(ring);
+            } 
+            else {
+                // 폰 / 나이트 등 일반 석궁 (Crossbow)
+                const stockGeo = new THREE.BoxGeometry(0.1, 0.1, 1.4);
+                const stock = new THREE.Mesh(stockGeo, woodMat);
+                stock.position.set(0, 0, -0.5);
+                firstPersonWeaponGroup.add(stock);
+
+                const bowGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.3);
+                const bow = new THREE.Mesh(bowGeo, brassMat);
+                bow.rotation.z = Math.PI / 2;
+                bow.position.set(0, 0, -1.0);
+                firstPersonWeaponGroup.add(bow);
+            }
+
+            // 무기 카메라 아래 우측 구석에 안정적으로 배치
+            firstPersonWeaponGroup.position.set(0.65, -0.55, -1.1);
+            camera.add(firstPersonWeaponGroup);
+        }
+
+        // --- 실시간 중세 FPS 아레나 로드 로직 (안내문 전면 생략 및 즉시 진입) ---
+        function triggerMedievalFPSArena() {
+            currentPhase = 'FPS';
+            playSound('transition');
+            document.getElementById('game-phase-badge').innerText = 'DUNGEON ARENA';
+
+            const flash = document.getElementById('screen-glitch');
+            flash.classList.add('blood-flash');
+            setTimeout(() => { flash.classList.remove('blood-flash'); }, 300);
+
+            chessBoardGroup.visible = false;
+            fpsArenaGroup.visible = true;
+
+            const enemyClass = activeDuelInfo.defender.userData.isPlayer ? activeDuelInfo.attacker.userData.type : activeDuelInfo.defender.userData.type;
+            const playerClass = activeDuelInfo.attacker.userData.isPlayer ? activeDuelInfo.attacker.userData.type : activeDuelInfo.defender.userData.type;
+
+            document.getElementById('enemy-piece-label').innerText = `ENEMY ${enemyClass.toUpperCase()}`;
+            document.getElementById('combat-title').innerText = `${playerClass.toUpperCase()} vs ${enemyClass.toUpperCase()}`;
+
+            // 무장 매핑 및 시각화 무기 재생성
+            const weaponMapping = {
+                pawn: 'WOODEN CROSSBOW (중세 석궁)',
+                knight: 'SPEAR JAVELIN (투척용 단창)',
+                bishop: 'FIREPLACE STAFF (화염 지팡이)',
+                rook: 'HAND CANNON (휴대용 소형 박격포)',
+                queen: 'ROYAL GUARD PULSE (국왕 수호 수성포)',
+                king: 'ROYAL ARCH SPEAR (황실 대형 고정궁)'
+            };
+            activeWeaponType = playerClass;
+            document.getElementById('weapon-name').innerText = weaponMapping[playerClass] || 'CROSSBOW';
+
+            // 1인칭 3D 내 기물 무기 생성
+            rebuildFirstPersonWeapon(playerClass);
+
+            // 적 3D 아바타 피규어 리스폰
+            if (fpsBotMesh) fpsArenaGroup.remove(fpsBotMesh);
+            
+            const botMat = new THREE.MeshStandardMaterial({
+                map: darkWoodTex,
+                roughness: 0.1,
+                metalness: 0.3,
+                emissive: new THREE.Color(0xb91c1c), 
+                emissiveIntensity: 0.5
+            });
+
+            fpsBotMesh = createWoodPieceMesh(enemyClass);
+            fpsBotMesh.traverse(child => {
+                if (child.isMesh) child.material = botMat;
+            });
+            fpsBotMesh.scale.set(4.5, 4.5, 4.5);
+            fpsBotMesh.position.set(0, 0, -45);
+            fpsArenaGroup.add(fpsBotMesh);
+
+            // 카메라 초기화 시점 셋업 (테이블 한가운데에 리스폰)
+            yawObject.position.set(0, 1.8, 45);
+            yawObject.rotation.set(0, 0, 0);
+            pitchObject.rotation.set(0, 0, 0);
+
+            playerHP = 100;
+            enemyHP = 100;
+            updateHPProgress();
+
+            // 이전 남은 투사체 소탕
+            playerArrows.forEach(a => fpsArenaGroup.remove(a));
+            enemyProjectiles.forEach(e => fpsArenaGroup.remove(e));
+            woodSplinters.forEach(s => fpsArenaGroup.remove(s));
+            playerArrows = [];
+            enemyProjectiles = [];
+            woodSplinters = [];
+
+            // UI 셋업
+            document.getElementById('fps-hud').style.opacity = '1';
+            
+            // 안내 오버레이 생략하고 다이렉트 락인 시도
+            document.getElementById('overlay-msg').style.display = 'none';
+            try {
+                container.requestPointerLock();
+            } catch (e) {
+                document.getElementById('click-to-focus').style.display = 'flex';
+            }
+        }
+
+        function onKeyDown(event) {
+            if (currentPhase !== 'FPS') return;
+
+            switch (event.code) {
+                case 'KeyW':
+                    moveForward = true; break;
+                case 'KeyA':
+                    moveLeft = true; break;
+                case 'KeyS':
+                    moveBackward = true; break;
+                case 'KeyD':
+                    moveRight = true; break;
+                case 'Space':
+                    if (canJump) velocity.y += 26; // 점프 도약력 상향
+                    canJump = false;
+                    break;
+            }
+        }
+
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'KeyW':
+                    moveForward = false; break;
+                case 'KeyA':
+                    moveLeft = false; break;
+                case 'KeyS':
+                    moveBackward = false; break;
+                case 'KeyD':
+                    moveRight = false; break;
+            }
+        }
+
+        function onMouseMove(event) {
+            if (!fpsControlsLocked) return;
+
+            const movementX = event.movementX || 0;
+            const movementY = event.movementY || 0;
+
+            yawObject.rotation.y -= movementX * mouseSensitivity;
+            pitchObject.rotation.x -= movementY * mouseSensitivity;
+
+            pitchObject.rotation.x = Math.max(-Math.PI / 2.1, Math.min(Math.PI / 2.1, pitchObject.rotation.x));
+        }
+
+        // 플레이어 석궁/투포 물리 탄환 형성 및 발사 프로세스
+        function performPlayerArrowShot() {
+            const hasHeavyWeapon = (activeWeaponType === 'rook' || activeWeaponType === 'queen' || activeWeaponType === 'king');
+            playSound(hasHeavyWeapon ? 'cannon' : 'shoot');
+
+            // 1인칭 3D 총기 반동 가동 (recoil 축적)
+            weaponRecoil = 0.35;
+
+            const forwardDir = new THREE.Vector3();
+            camera.getWorldDirection(forwardDir);
+
+            let projMesh;
+            if (activeWeaponType === 'bishop') {
+                projMesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.35, 8, 8),
+                    new THREE.MeshBasicMaterial({ color: 0xf97316 })
+                );
+            } else if (hasHeavyWeapon) {
+                projMesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.5, 8, 8),
+                    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.1, metalness: 0.9 })
+                );
+            } else {
+                projMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.06, 0.06, 1.6, 6),
+                    new THREE.MeshBasicMaterial({ color: 0xd97706 })
+                );
+                projMesh.rotateX(Math.PI / 2);
+            }
+
+            projMesh.position.copy(yawObject.position);
+            projMesh.position.y -= 0.25; 
+            projMesh.userData = { direction: forwardDir.normalize(), speed: hasHeavyWeapon ? 70 : 110, lifetime: 120 };
+
+            fpsArenaGroup.add(projMesh);
+            playerArrows.push(projMesh);
+
+            const cross = document.getElementById('crosshair');
+            cross.style.transform = 'translate(-50%, -50%) scale(1.4)';
+            setTimeout(() => { cross.style.transform = 'translate(-50%, -50%) scale(1.0)'; }, 80);
+        }
+
+        // --- 불규칙 무작위 적 AI 무빙 궤적 제어 엔진 ---
+        function updateEnemyAILogic(delta) {
+            if (!fpsBotMesh) return;
+
+            botStateTimer -= delta;
+            
+            // 주기적인 무작위 상태 전환 및 랜덤 기조 벡터 부여 (불규칙 무작위 변수화)
+            if (botStateTimer <= 0) {
+                botStateTimer = 0.6 + Math.random() * 1.0; // 0.6초~1.6초 간격으로 불규칙 갱신
+                const states = ['PATROL', 'DASH', 'EVADE'];
+                botCurrentState = states[Math.floor(Math.random() * states.length)];
+
+                // 무작위 속도 방향 벡터 적용
+                const randomAngle = Math.random() * Math.PI * 2;
+                let speedFactor = 15;
+                if (botCurrentState === 'DASH') speedFactor = 32; // 대시 상태 시 기습 고속 무빙
+                if (botCurrentState === 'EVADE') speedFactor = 22;
+
+                botVelocity.set(
+                    Math.cos(randomAngle) * speedFactor,
+                    0,
+                    Math.sin(randomAngle) * speedFactor
+                );
+            }
+
+            // 장애물에 도달하거나 맵 펜스에 가까워질 경우 튕겨 나가는 회피 기동
+            const nextBotPos = fpsBotMesh.position.clone().addScaledVector(botVelocity, delta);
+            if (Math.abs(nextBotPos.x) > 75 || Math.abs(nextBotPos.z) > 75) {
+                botVelocity.multiplyScalar(-1.2); // 방향 전환 튕김
+                botStateTimer = 0.5; // 상태 즉시 전면 갱신
+            }
+
+            // 최종 물리 무빙 반영
+            fpsBotMesh.position.addScaledVector(botVelocity, delta);
+
+            // 고정 주기적인 아레나 탄두 정밀 사격
+            const nowTime = performance.now();
+            if (nowTime - lastBotShootTime > 1250) {
+                lastBotShootTime = nowTime;
+                playSound('shoot');
+
+                const enemyBullet = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.4, 6, 6),
+                    new THREE.MeshBasicMaterial({ color: 0xb91c1c })
+                );
+
+                enemyBullet.position.copy(fpsBotMesh.position);
+                enemyBullet.position.y = 4.0; 
+
+                const targetDir = new THREE.Vector3().copy(yawObject.position).sub(enemyBullet.position).normalize();
+                enemyBullet.userData = { direction: targetDir, speed: 50, lifetime: 160 };
+
+                fpsArenaGroup.add(enemyBullet);
+                enemyProjectiles.push(enemyBullet);
+            }
+        }
+
+        // 피격 시 흩날리는 중세 파편 스플린터 이펙트
+        function createWoodSplinters(pos, colorHex) {
+            playSound('hit');
+            const particleGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+            const particleMat = new THREE.MeshBasicMaterial({ color: colorHex });
+
+            for (let i = 0; i < 20; i++) {
+                const splinter = new THREE.Mesh(particleGeo, particleMat);
+                splinter.position.copy(pos);
+                splinter.userData = {
+                    velocity: new THREE.Vector3(
+                        (Math.random() - 0.5) * 16,
+                        (Math.random() - 0.2) * 14 + 3,
+                        (Math.random() - 0.5) * 16
+                    ),
+                    life: 60
+                };
+                fpsArenaGroup.add(splinter);
+                woodSplinters.push(splinter);
+            }
+        }
+
+        // --- 검투 결전 심사 및 보드 복귀 ---
+        function concludeDungeonBattle(playerWon) {
+            currentPhase = 'CHESS';
+            document.getElementById('fps-hud').style.opacity = '0';
+            playSound('cannon');
+
+            if (firstPersonWeaponGroup) {
+                camera.remove(firstPersonWeaponGroup);
+                firstPersonWeaponGroup = null;
+            }
+
+            fpsArenaGroup.visible = false;
+            chessBoardGroup.visible = true;
+
+            const { attacker, defender, targetRow, targetCol } = activeDuelInfo;
+
+            if (playerWon) {
+                const idx = pieces.indexOf(defender);
+                if (idx > -1) {
+                    chessBoardGroup.remove(defender);
+                    pieces.splice(idx, 1);
+                }
+
+                teleportPieceObject(attacker, targetRow, targetCol);
+                showGameTransitionBanner("검투 대승리!", "단숨에 상대방 기물을 격파하여 보드 타일을 웅장하게 점령했습니다!", "from-amber-800 to-amber-900");
+            } else {
+                const idx = pieces.indexOf(attacker);
+                if (idx > -1) {
+                    chessBoardGroup.remove(attacker);
+                    pieces.splice(idx, 1);
+                }
+
+                showGameTransitionBanner("검투 패배...", "적의 공세를 버티지 못하고 패배하여, 우리의 말이 파괴되었습니다.", "from-red-950 to-orange-950");
+            }
+
+            alignChessTacticsCamera();
+            updateStatBadges();
+            activeDuelInfo = null;
+
+            evaluateGameOverStates();
+
+            if (playerWon && attacker.userData.isPlayer === false) {
+                // 방어 성공
+            } else if (attacker.userData.isPlayer) {
+                setTimeout(handleAIOpponentTurn, 1000);
+            }
+        }
+
+        function showGameTransitionBanner(title, desc, gradientClass) {
+            document.getElementById('overlay-title').innerText = title;
+            document.getElementById('overlay-text').innerText = desc;
+            
+            const startBtn = document.getElementById('start-btn');
+            startBtn.innerText = '계속 게임하기';
+
+            const containerBox = document.querySelector('#overlay-msg > div');
+            containerBox.className = `max-w-md p-8 bg-gradient-to-br ${gradientClass} border-2 border-amber-600/50 rounded-xl text-center space-y-6 shadow-2xl`;
+
+            document.getElementById('overlay-msg').style.display = 'flex';
+            
+            setTimeout(() => {
+                startBtn.addEventListener('click', function fallback() {
+                    containerBox.className = 'max-w-md p-8 bg-orange-950 border-2 border-amber-600/50 rounded-xl text-center space-y-6 shadow-2xl';
+                    startBtn.innerText = '시작하기';
+                    startBtn.removeEventListener('click', fallback);
+                });
+            }, 50);
+        }
+
+        function evaluateGameOverStates() {
+            const playerKing = pieces.some(p => p.userData.type === 'king' && p.userData.isPlayer);
+            const enemyKing = pieces.some(p => p.userData.type === 'king' && !p.userData.isPlayer);
+
+            if (!playerKing) {
+                renderMatchOverScreen(false);
+            } else if (!enemyKing) {
+                renderMatchOverScreen(true);
+            }
+        }
+
+        function renderMatchOverScreen(playerWon) {
+            document.getElementById('overlay-title').innerText = playerWon ? "👑 최종 왕국 대승리!" : "💀 국왕 서거 (패배)";
+            document.getElementById('overlay-text').innerText = playerWon ? 
+                "적의 킹 부대를 전멸시키고, 고풍스러운 목조 보드의 진정한 지배자가 되었습니다!" : 
+                "아군의 킹이 전사하였습니다. 영토가 함락되었습니다.";
+            
+            const startBtn = document.getElementById('start-btn');
+            startBtn.innerText = '새 게임 다시 깔기';
+            startBtn.addEventListener('click', function restart() {
+                resetMatchState();
+                startBtn.removeEventListener('click', restart);
+            });
+
+            document.getElementById('overlay-msg').style.display = 'flex';
+        }
+
+        function resetMatchState() {
+            pieces.forEach(p => chessBoardGroup.remove(p));
+            tiles.forEach(t => chessBoardGroup.remove(t));
+            pieces = [];
+            tiles = [];
+
+            buildChessboard();
+            alignChessTacticsCamera();
+            updateStatBadges();
+            currentPhase = 'CHESS';
+            document.getElementById('game-phase-badge').innerText = 'CHESS TACTICS';
+            document.getElementById('overlay-msg').style.display = 'none';
+        }
+
+        function updateStatBadges() {
+            const playerAmount = pieces.filter(p => p.userData.isPlayer).length;
+            const enemyAmount = pieces.filter(p => !p.userData.isPlayer).length;
+
+            document.getElementById('player-pieces-count').innerText = playerAmount;
+            document.getElementById('enemy-pieces-count').innerText = enemyAmount;
+        }
+
+        function updateHPProgress() {
+            document.getElementById('player-hp-text').innerText = `${Math.ceil(playerHP)} / 100`;
+            document.getElementById('player-hp-bar').style.width = `${Math.max(0, playerHP)}%`;
+
+            document.getElementById('enemy-hp-text').innerText = `${Math.ceil(enemyHP)} / 100`;
+            document.getElementById('enemy-hp-bar').style.width = `${Math.max(0, enemyHP)}%`;
+        }
+
+        function onWindowResize() {
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        const runClock = new THREE.Clock();
+
+        // 60FPS 전체 메인 루프
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = runClock.getDelta();
+
+            if (currentPhase === 'FPS') {
+                updateFPSState(delta);
+            } else {
+                updateChessBoardState(delta);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updateChessBoardState(delta) {
+            chessBoardGroup.rotation.y = Math.sin(performance.now() * 0.00012) * 0.04;
+        }
+
+        function updateFPSState(delta) {
+            const speedCap = 55.0;
+            velocity.x -= velocity.x * 12.0 * delta;
+            velocity.z -= velocity.z * 12.0 * delta;
+            velocity.y -= 9.8 * 6.5 * delta; 
+
+            direction.z = Number(moveForward) - Number(moveBackward);
+            direction.x = Number(moveRight) - Number(moveLeft);
+            direction.normalize();
+
+            const tempVec = new THREE.Vector3();
+            if (moveForward || moveBackward) {
+                tempVec.setFromMatrixColumn(yawObject.matrix, 0);
+                tempVec.crossVectors(yawObject.up, tempVec);
+                velocity.addScaledVector(tempVec, direction.z * speedCap * delta);
+            }
+            if (moveLeft || moveRight) {
+                tempVec.setFromMatrixColumn(yawObject.matrix, 0);
+                velocity.addScaledVector(tempVec, direction.x * speedCap * delta);
+            }
+
+            yawObject.position.addScaledVector(velocity, delta);
+
+            if (yawObject.position.y < 1.8) {
+                velocity.y = 0;
+                yawObject.position.y = 1.8;
+                canJump = true;
+            }
+
+            yawObject.position.x = Math.max(-86, Math.min(86, yawObject.position.x));
+            yawObject.position.z = Math.max(-86, Math.min(86, yawObject.position.z));
+
+            if (firstPersonWeaponGroup) {
+                weaponRecoil -= delta * 1.5;
+                if (weaponRecoil < 0) weaponRecoil = 0;
+
+                firstPersonWeaponGroup.position.set(0.65, -0.55, -1.1 + weaponRecoil);
+                firstPersonWeaponGroup.rotation.x = -weaponRecoil * 0.8; 
+            }
+
+            updateEnemyAILogic(delta);
+
+            // 1. 아군 투사체 물리 처리 및 엄폐물 충돌 검증
+            for (let i = playerArrows.length - 1; i >= 0; i--) {
+                const arrow = playerArrows[i];
+                arrow.position.addScaledVector(arrow.userData.direction, delta * arrow.userData.speed);
+                arrow.userData.lifetime -= 1;
+
+                let hitObstacle = false;
+
+                for (let j = 0; j < collisionObstacles.length; j++) {
+                    const obstacle = collisionObstacles[j];
+                    const obsBox = new THREE.Box3().setFromObject(obstacle);
+
+                    if (obsBox.containsPoint(arrow.position)) {
+                        createWoodSplinters(arrow.position, 0x5c4033); 
+                        fpsArenaGroup.remove(arrow);
+                        playerArrows.splice(i, 1);
+                        hitObstacle = true;
+                        break;
+                    }
+                }
+
+                if (hitObstacle) continue;
+
+                if (fpsBotMesh) {
+                    const distToBot = arrow.position.distanceTo(fpsBotMesh.position);
+                    if (distToBot < 5.0) { 
+                        enemyHP -= 14;
+                        createWoodSplinters(arrow.position, 0x1d0f08); 
+                        updateHPProgress();
+
+                        fpsArenaGroup.remove(arrow);
+                        playerArrows.splice(i, 1);
+
+                        if (enemyHP <= 0) {
+                            concludeDungeonBattle(true);
+                        }
+                        continue;
+                    }
+                }
+
+                if (arrow.userData.lifetime <= 0) {
+                    fpsArenaGroup.remove(arrow);
+                    playerArrows.splice(i, 1);
+                }
+            }
+
+            // 2. 적군 투사체 물리 처리 및 엄폐물 충돌 검증
+            for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+                const projectile = enemyProjectiles[i];
+                projectile.position.addScaledVector(projectile.userData.direction, delta * projectile.userData.speed);
+                projectile.userData.lifetime -= 1;
+
+                let hitObstacle = false;
+
+                for (let j = 0; j < collisionObstacles.length; j++) {
+                    const obstacle = collisionObstacles[j];
+                    const obsBox = new THREE.Box3().setFromObject(obstacle);
+
+                    if (obsBox.containsPoint(projectile.position)) {
+                        createWoodSplinters(projectile.position, 0x1a0d05);
+                        fpsArenaGroup.remove(projectile);
+                        enemyProjectiles.splice(i, 1);
+                        hitObstacle = true;
+                        break;
+                    }
+                }
+
+                if (hitObstacle) continue;
+
+                const distToPlayer = projectile.position.distanceTo(yawObject.position);
+                if (distToPlayer < 2.2) {
+                    playerHP -= 12;
+                    createWoodSplinters(projectile.position, 0xb91c1c); 
+                    updateHPProgress();
+
+                    const hitOvr = document.getElementById('screen-glitch');
+                    hitOvr.style.opacity = '1';
+                    setTimeout(() => { hitOvr.style.opacity = '0'; }, 80);
+
+                    fpsArenaGroup.remove(projectile);
+                    enemyProjectiles.splice(i, 1);
+
+                    if (playerHP <= 0) {
+                        concludeDungeonBattle(false);
+                    }
+                    continue;
+                }
+
+                if (projectile.userData.lifetime <= 0) {
+                    fpsArenaGroup.remove(projectile);
+                    enemyProjectiles.splice(i, 1);
+                }
+            }
+
+            // 3. 나무 파편 자유낙하 이펙트 업데이트
+            for (let i = woodSplinters.length - 1; i >= 0; i--) {
+                const p = woodSplinters[i];
+                p.position.addScaledVector(p.userData.velocity, delta);
+                p.userData.velocity.y -= 9.8 * delta;
+                p.userData.life -= 1;
+
+                if (p.userData.life <= 0) {
+                    fpsArenaGroup.remove(p);
+                    woodSplinters.splice(i, 1);
+                }
+            }
+        }
+
+        // 게임 엔진 가동 시퀀스
+        window.onload = function() {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>
